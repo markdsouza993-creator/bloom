@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#6D2856" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Bloom" />
+  <title>Bloom — Private Period Tracker</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            plum: {
+              50: '#FDF4F8',
+              100: '#FCE7F1',
+              200: '#F8CFE3',
+              300: '#F0A6CA',
+              400: '#E270A6',
+              500: '#C94484',
+              600: '#A62D67',
+              700: '#852251',
+              800: '#6D2856',
+              900: '#4E1A3C',
+              950: '#2E0D23',
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Google Font: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Optional Firebase Sync (Only runs when she explicitly turns sharing ON) -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { getFirestore, doc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+    // TODO: Replace these 3 values with your actual Firebase project config
+    const firebaseConfig = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      projectId: "YOUR_PROJECT_ID",
+    };
+
+    let db = null;
+    try {
+      const app = initializeApp(firebaseConfig);
+      db = getFirestore(app);
+    } catch (e) {
+      console.warn("Firebase not configured yet. App continues working offline.");
+    }
+
+    window.syncCycleSummary = async function(summary) {
+      if (!db) return;
+      const shareCode = localStorage.getItem("bloom_share_code");
+      const enabled = localStorage.getItem("bloom_share_enabled") === "true";
+      if (!enabled || !shareCode) return;
+
+      try {
+        await setDoc(doc(db, "shared_summaries", shareCode), {
+          cycleDay: summary.cycleDay,
+          statusText: summary.statusText,
+          nextPeriodEstimate: summary.nextPeriodEstimate,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (e) {
+        console.warn("Sync skipped (offline or unconfigured):", e);
+      }
+    };
+
+    window.stopSync = async function() {
+      const shareCode = localStorage.getItem("bloom_share_code");
+      if (db && shareCode) {
+        try {
+          await deleteDoc(doc(db, "shared_summaries", shareCode));
+        } catch (e) {
+          console.warn("Could not delete remote summary:", e);
+        }
+      }
+      localStorage.setItem("bloom_share_enabled", "false");
+    };
+  </script>
+
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior-y: none;
+    }
+
+    * {
+      transition: background-color 0.2s ease, border-color 0.2s ease, color 0.15s ease;
+    }
+
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(166, 45, 103, 0.25);
+      border-radius: 9999px;
+    }
+
+    @keyframes slideUp {
+      from { transform: translateY(100%); opacity: 0.7; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+    .animate-slide-up {
+      animation: slideUp 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    @keyframes fadeIn {
+      from { opacity: 0; transform: scale(0.97); }
+      to { opacity: 1; transform: scale(1); }
+    }
+    .animate-fade-in {
+      animation: fadeIn 0.2s ease-out forwards;
+    }
+
+    .predicted-day {
+      border: 2px dashed #E270A6;
+    }
+    .dark .predicted-day {
+      border: 2px dashed #F0A6CA;
+    }
+  </style>
+</head>
+<body class="bg-plum-50 text-plum-950 dark:bg-[#190F16] dark:text-plum-50 min-h-screen flex flex-col">
+
+  <!-- Main Mobile App Container -->
+  <div id="app" class="w-full max-w-md mx-auto flex-1 flex flex-col relative pb-24">
+
+    <!-- Top Header -->
+    <header class="sticky top-0 z-20 px-5 pt-5 pb-3 flex items-center justify-between bg-plum-50/90 dark:bg-[#190F16]/90 backdrop-blur-md">
+      <div class="flex items-center gap-2.5">
+        <div class="w-9 h-9 rounded-2xl bg-gradient-to-br from-plum-500 to-plum-800 flex items-center justify-center shadow-sm">
+          <svg class="w-5 h-5 text-white" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 2.5c-1.8 2.4-2.8 4.9-2.8 7.3 0 1.4.4 2.6 1 3.7C8.6 12.6 7.3 12 5.9 12c-1.8 0-3.2.8-4.4 2.1 2.4 1.3 4.9 1.7 7.1 1.1-.8 1.5-1.2 3.1-1.2 4.8 0 .5 0 1 .1 1.5 2-.8 3.6-2.3 4.5-4.1.9 1.8 2.5 3.3 4.5 4.1.1-.5.1-1 .1-1.5 0-1.7-.4-3.3-1.2-4.8 2.2.6 4.7.2 7.1-1.1-1.2-1.3-2.6-2.1-4.4-2.1-1.4 0-2.7.6-4.3 1.5.6-1.1 1-2.3 1-3.7 0-2.4-1-4.9-2.8-7.3z"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-lg font-bold tracking-tight text-plum-900 dark:text-plum-100 leading-none">Bloom</h1>
+          <p class="text-[11px] text-plum-600 dark:text-plum-300 font-medium mt-0.5">Private & Offline</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button id="headerThemeBtn" aria-label="Toggle light or dark mode"
+          class="p-2.5 rounded-2xl bg-white dark:bg-[#2A1A25] text-plum-700 dark:text-plum-200 shadow-sm border border-plum-100 dark:border-plum-800/50 active:scale-95">
+          <svg id="themeIconSun" class="w-5 h-5 hidden dark:block" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/>
+          </svg>
+          <svg id="themeIconMoon" class="w-5 h-5 block dark:hidden" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
+          </svg>
+        </button>
+
+        <button id="headerHelpBtn" aria-label="Open welcome guide"
+          class="p-2.5 rounded-2xl bg-white dark:bg-[#2A1A25] text-plum-700 dark:text-plum-200 shadow-sm border border-plum-100 dark:border-plum-800/50 active:scale-95">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="10"></circle>
+            <path d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3"></path>
+            <line x1="12" y1="17" x2="12.01" y2="17"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- TAB 1: HOME / CALENDAR -->
+    <main id="tab-home" class="px-5 space-y-5 flex-1">
+      <section class="rounded-3xl bg-gradient-to-br from-plum-700 via-plum-800 to-plum-900 dark:from-plum-800 dark:to-[#3A122C] text-white p-6 shadow-lg relative overflow-hidden">
+        <div class="absolute -right-8 -top-8 w-32 h-32 rounded-full bg-pink-400/20 blur-xl pointer-events-none"></div>
+        <div class="absolute -left-6 -bottom-6 w-24 h-24 rounded-full bg-plum-400/20 blur-lg pointer-events-none"></div>
+
+        <div class="relative z-10">
+          <div class="flex items-center justify-between mb-3">
+            <span id="statusBadge" class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/15 text-pink-100 text-xs font-semibold backdrop-blur-sm">
+              Cycle Day —
+            </span>
+            <span id="statusEstimatePill" class="text-[11px] font-medium text-pink-200/90">Estimate</span>
+          </div>
+
+          <h2 id="statusHeadline" class="text-2xl sm:text-3xl font-bold tracking-tight leading-tight">
+            Welcome to Bloom
+          </h2>
+          <p id="statusSubtext" class="text-sm text-pink-100/90 mt-1.5">
+            Tap today's date below to log your first period day.
+          </p>
+
+          <button id="quickLogTodayBtn"
+            class="mt-5 w-full py-3.5 px-4 rounded-2xl bg-white text-plum-800 font-semibold text-sm shadow-sm active:scale-[0.98] flex items-center justify-center gap-2">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24">
+              <path d="M12 5v14M5 12h14"/>
+            </svg>
+            Log Today
+          </button>
+        </div>
+      </section>
+
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-4 sm:p-5 shadow-sm border border-plum-100 dark:border-plum-800/40">
+        <div class="flex items-center justify-between mb-4">
+          <button id="prevMonthBtn" aria-label="Previous month"
+            class="p-2.5 rounded-2xl bg-plum-50 dark:bg-plum-900/40 text-plum-700 dark:text-plum-200 active:scale-95">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path d="M15 18l-6-6 6-6"/>
+            </svg>
+          </button>
+          <div class="text-center">
+            <h3 id="calendarMonthLabel" class="text-base font-bold text-plum-900 dark:text-plum-100">December 2026</h3>
+            <button id="jumpTodayBtn" class="text-[11px] font-medium text-plum-500 dark:text-pink-300 hover:underline mt-0.5">
+              Jump to today
+            </button>
+          </div>
+          <button id="nextMonthBtn" aria-label="Next month"
+            class="p-2.5 rounded-2xl bg-plum-50 dark:bg-plum-900/40 text-plum-700 dark:text-plum-200 active:scale-95">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path d="M9 18l6-6-6-6"/>
+            </svg>
+          </button>
+        </div>
+
+        <div class="grid grid-cols-7 text-center text-[11px] font-semibold text-plum-400 dark:text-plum-300/70 mb-2">
+          <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+        </div>
+
+        <div id="calendarGrid" class="grid grid-cols-7 gap-1.5"></div>
+
+        <div class="mt-4 pt-3 border-t border-plum-100 dark:border-plum-800/40 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-[11px] text-plum-600 dark:text-plum-300">
+          <div class="flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded-full bg-plum-500 inline-block"></span>
+            <span>Period</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="w-3 h-3 rounded-full border-2 border-dashed border-pink-400 inline-block"></span>
+            <span>Estimated</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <span class="w-2 h-2 rounded-full bg-pink-400 inline-block"></span>
+            <span>Logged note/mood</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="rounded-2xl bg-pink-100/70 dark:bg-plum-900/30 border border-pink-200 dark:border-plum-800/50 px-4 py-3 text-xs text-plum-800 dark:text-plum-200 flex items-start gap-2.5">
+        <svg class="w-4 h-4 shrink-0 mt-0.5 text-plum-600 dark:text-pink-300" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/>
+        </svg>
+        <p>
+          <strong>Please note:</strong> Next period dates are gentle <em>estimates</em> based on your average cycle (defaults to 28 days until 2 cycles are logged). Not for birth control or medical diagnosis.
+        </p>
+      </div>
+    </main>
+
+    <!-- TAB 2: HISTORY -->
+    <main id="tab-history" class="px-5 space-y-5 flex-1 hidden">
+      <div class="pt-1">
+        <h2 class="text-xl font-bold text-plum-900 dark:text-plum-100">Cycle History</h2>
+        <p class="text-sm text-plum-600 dark:text-plum-300">Past periods and averages calculated from your logs.</p>
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        <div class="rounded-3xl bg-white dark:bg-[#241520] p-4 shadow-sm border border-plum-100 dark:border-plum-800/40">
+          <p class="text-xs font-medium text-plum-500 dark:text-plum-300">Avg. Cycle Length</p>
+          <p id="avgCycleValue" class="text-2xl font-bold text-plum-900 dark:text-plum-100 mt-1">28 days</p>
+          <p id="avgCycleNote" class="text-[11px] text-plum-400 mt-0.5">Default estimate</p>
+        </div>
+        <div class="rounded-3xl bg-white dark:bg-[#241520] p-4 shadow-sm border border-plum-100 dark:border-plum-800/40">
+          <p class="text-xs font-medium text-plum-500 dark:text-plum-300">Avg. Period Length</p>
+          <p id="avgPeriodValue" class="text-2xl font-bold text-plum-900 dark:text-plum-100 mt-1">5 days</p>
+          <p id="avgPeriodNote" class="text-[11px] text-plum-400 mt-0.5">Default estimate</p>
+        </div>
+      </div>
+
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-5 shadow-sm border border-plum-100 dark:border-plum-800/40">
+        <h3 class="text-sm font-bold text-plum-900 dark:text-plum-100 mb-3">Recorded Periods</h3>
+        <div id="historyList" class="space-y-3"></div>
+      </section>
+    </main>
+
+    <!-- TAB 3: COMFORT TIPS -->
+    <main id="tab-tips" class="px-5 space-y-4 flex-1 hidden">
+      <div class="pt-1">
+        <h2 class="text-xl font-bold text-plum-900 dark:text-plum-100">Gentle Comfort Tips</h2>
+        <p class="text-sm text-plum-600 dark:text-plum-300">Soft, simple ideas to help you feel a little better.</p>
+      </div>
+
+      <div id="tipsContainer" class="space-y-3"></div>
+
+      <div class="rounded-2xl bg-pink-100/80 dark:bg-plum-900/35 border border-pink-200 dark:border-plum-800/50 p-4 text-xs text-plum-800 dark:text-plum-200">
+        <strong>When to see a doctor:</strong> If your periods are very painful, unusually heavy (soaking a pad/tampon every hour or two), or unusually late, please check in with a healthcare provider.
+      </div>
+    </main>
+
+    <!-- TAB 4: SETTINGS & PRIVACY -->
+    <main id="tab-settings" class="px-5 space-y-4 flex-1 hidden">
+      <div class="pt-1">
+        <h2 class="text-xl font-bold text-plum-900 dark:text-plum-100">Settings & Privacy</h2>
+        <p class="text-sm text-plum-600 dark:text-plum-300">Your data stays only on this device unless you turn on sharing.</p>
+      </div>
+
+      <!-- Appearance -->
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-4 shadow-sm border border-plum-100 dark:border-plum-800/40 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold text-plum-900 dark:text-plum-100">Dark Mode</h3>
+            <p class="text-xs text-plum-500 dark:text-plum-300">Easier on the eyes at night</p>
+          </div>
+          <button id="settingsThemeToggle" aria-label="Toggle dark mode"
+            class="w-14 h-8 rounded-full bg-plum-200 dark:bg-plum-600 p-1 flex items-center transition-colors">
+            <span class="w-6 h-6 rounded-full bg-white shadow-sm transform transition-transform dark:translate-x-6"></span>
+          </button>
+        </div>
+
+        <hr class="border-plum-100 dark:border-plum-800/40" />
+
+        <button id="showWelcomeBtn"
+          class="w-full py-3.5 px-4 rounded-2xl bg-plum-50 dark:bg-plum-900/40 text-plum-800 dark:text-plum-100 font-semibold text-sm flex items-center justify-between active:scale-[0.98]">
+          <span>Show Welcome Guide</span>
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path d="M9 18l6-6-6-6"/>
+          </svg>
+        </button>
+      </section>
+
+      <!-- Partner Sharing (Optional Opt-In) -->
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-5 shadow-sm border border-plum-100 dark:border-plum-800/40 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-sm font-bold text-plum-900 dark:text-plum-100">Partner Sharing (Optional)</h3>
+            <p class="text-xs text-plum-500 dark:text-plum-300 mt-0.5">Only shares cycle day & next estimate—never notes or symptoms.</p>
+          </div>
+          <button id="shareToggleBtn" type="button" aria-label="Toggle partner sharing"
+            class="w-14 h-8 rounded-full bg-plum-200 dark:bg-plum-800 p-1 flex items-center transition-colors shrink-0 ml-3">
+            <span id="shareToggleThumb" class="w-6 h-6 rounded-full bg-white shadow-sm transform transition-transform"></span>
+          </button>
+        </div>
+
+        <div id="shareCodeBox" class="hidden rounded-2xl bg-plum-50 dark:bg-plum-900/30 p-3.5 flex items-center justify-between gap-2">
+          <div>
+            <p class="text-[11px] font-medium text-plum-500 dark:text-plum-300">Your Private Share Code</p>
+            <p id="shareCodeValue" class="text-sm font-bold text-plum-900 dark:text-plum-100 tracking-wide mt-0.5"></p>
+          </div>
+          <button id="copyShareCodeBtn" type="button"
+            class="py-2 px-3 rounded-xl bg-plum-700 text-white text-xs font-semibold active:scale-95">
+            Copy
+          </button>
+        </div>
+      </section>
+
+      <!-- Privacy Card -->
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-5 shadow-sm border border-plum-100 dark:border-plum-800/40 space-y-2.5">
+        <div class="flex items-center gap-2 text-plum-800 dark:text-pink-200">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0110 0v4"/>
+          </svg>
+          <h3 class="text-sm font-bold">On-Device Privacy</h3>
+        </div>
+        <p class="text-xs leading-relaxed text-plum-600 dark:text-plum-300">
+          Everything you log is saved strictly inside your browser's local storage on this phone. Turning on Partner Sharing only syncs your cycle day, status, and next estimate—you can turn it off anytime to wipe the shared summary.
+        </p>
+      </section>
+
+      <!-- Medical Note -->
+      <section class="rounded-3xl bg-pink-100/70 dark:bg-plum-900/30 p-5 border border-pink-200 dark:border-plum-800/50 space-y-1.5">
+        <h3 class="text-sm font-bold text-plum-900 dark:text-pink-100">Gentle Health Reminder</h3>
+        <p class="text-xs leading-relaxed text-plum-700 dark:text-plum-200">
+          Cycle predictions are only estimates and should <strong>not</strong> be used as birth control. Please see a doctor if you experience very painful, very heavy, or unusually late periods, or anything that feels concerning.
+        </p>
+      </section>
+
+      <!-- Danger Zone -->
+      <section class="rounded-3xl bg-white dark:bg-[#241520] p-4 shadow-sm border border-red-200/70 dark:border-red-900/40">
+        <button id="deleteAllBtn"
+          class="w-full py-3.5 px-4 rounded-2xl bg-red-50 dark:bg-red-950/40 text-red-600 dark:text-red-300 font-semibold text-sm active:scale-[0.98]">
+          Delete all data
+        </button>
+        <p class="text-[11px] text-center text-plum-400 mt-2">Removes all period logs and settings from this phone.</p>
+      </section>
+    </main>
+
+    <!-- Bottom Tab Navigation -->
+    <nav class="fixed bottom-0 left-0 right-0 z-30 bg-white/95 dark:bg-[#20121C]/95 backdrop-blur-lg border-t border-plum-100 dark:border-plum-800/50">
+      <div class="max-w-md mx-auto grid grid-cols-4 px-2 py-2">
+        <button data-tab="home" class="nav-btn flex flex-col items-center justify-center py-2 px-1 rounded-2xl text-plum-700 dark:text-pink-300 font-semibold">
+          <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <rect x="3" y="4" width="18" height="18" rx="4"/>
+            <path d="M16 2v4M8 2v4M3 10h18"/>
+          </svg>
+          <span class="text-[11px]">Calendar</span>
+        </button>
+        <button data-tab="history" class="nav-btn flex flex-col items-center justify-center py-2 px-1 rounded-2xl text-plum-400 dark:text-plum-300/60 font-medium">
+          <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/>
+            <path d="M3 3v5h5m4-1v5l3 2"/>
+          </svg>
+          <span class="text-[11px]">History</span>
+        </button>
+        <button data-tab="tips" class="nav-btn flex flex-col items-center justify-center py-2 px-1 rounded-2xl text-plum-400 dark:text-plum-300/60 font-medium">
+          <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path d="M20.84 4.61a5.5 5.5 0 00-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 00-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 000-7.78z"/>
+          </svg>
+          <span class="text-[11px]">Tips</span>
+        </button>
+        <button data-tab="settings" class="nav-btn flex flex-col items-center justify-center py-2 px-1 rounded-2xl text-plum-400 dark:text-plum-300/60 font-medium">
+          <svg class="w-5 h-5 mb-1" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06a1.65 1.65 0 00.33-1.82 1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06a1.65 1.65 0 001.82.33H9a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06a1.65 1.65 0 00-.33 1.82V9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z"/>
+          </svg>
+          <span class="text-[11px]">Settings</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- DAILY LOG BOTTOM SHEET MODAL -->
+  <div id="logModal" class="fixed inset-0 z-50 hidden flex items-end justify-center bg-black/50 backdrop-blur-sm">
+    <div class="w-full max-w-md bg-white dark:bg-[#241520] rounded-t-[2rem] max-h-[90vh] flex flex-col animate-slide-up shadow-2xl">
+      <div class="px-6 pt-3 pb-3 border-b border-plum-100 dark:border-plum-800/40 shrink-0">
+        <div class="w-12 h-1.5 bg-plum-200 dark:bg-plum-700 rounded-full mx-auto mb-3"></div>
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 id="logModalTitle" class="text-lg font-bold text-plum-900 dark:text-plum-100">Daily Log</h3>
+            <p id="logModalSubtitle" class="text-xs text-plum-500 dark:text-plum-300">Tap options below to save</p>
+          </div>
+          <button id="closeLogModalBtn" aria-label="Close daily log"
+            class="p-2 rounded-full bg-plum-50 dark:bg-plum-900/50 text-plum-700 dark:text-plum-200">
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+              <path d="M18 6L6 18M6 6l12 12"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 space-y-5 overflow-y-auto flex-1">
+        <div class="rounded-2xl bg-plum-50 dark:bg-plum-900/30 p-4 flex items-center justify-between">
+          <div>
+            <p class="text-sm font-bold text-plum-900 dark:text-plum-100">Period Day</p>
+            <p id="futurePeriodWarning" class="text-xs text-plum-500 dark:text-plum-300 mt-0.5">Mark if you had your period today</p>
+          </div>
+          <button id="periodToggleBtn" type="button" aria-label="Toggle period day"
+            class="w-14 h-8 rounded-full bg-plum-200 dark:bg-plum-800 p-1 flex items-center transition-colors shrink-0">
+            <span id="periodToggleThumb" class="w-6 h-6 rounded-full bg-white shadow-sm transform transition-transform"></span>
+          </button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Flow</label>
+          <div id="flowOptions" class="grid grid-cols-3 gap-2"></div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Mood</label>
+          <div id="moodOptions" class="grid grid-cols-3 gap-2"></div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Symptoms</label>
+          <div id="symptomOptions" class="grid grid-cols-2 gap-2"></div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Energy</label>
+          <div id="energyOptions" class="grid grid-cols-3 gap-2"></div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Sleep</label>
+          <div id="sleepOptions" class="grid grid-cols-3 gap-2"></div>
+        </div>
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Water Intake</label>
+          <div id="waterOptions" class="grid grid-cols-3 gap-2"></div>
+        </div>
+        <div>
+          <label for="logNotes" class="block text-xs font-bold uppercase tracking-wider text-plum-500 dark:text-plum-300 mb-2">Notes</label>
+          <textarea id="logNotes" rows="3" placeholder="Anything else you'd like to remember..."
+            class="w-full rounded-2xl bg-plum-50 dark:bg-plum-900/30 border border-plum-200 dark:border-plum-700/50 p-3.5 text-sm text-plum-900 dark:text-plum-100 placeholder-plum-400 focus:outline-none focus:ring-2 focus:ring-plum-500"></textarea>
+        </div>
+      </div>
+
+      <div class="px-6 py-4 border-t border-plum-100 dark:border-plum-800/40 flex gap-3 shrink-0">
+        <button id="clearDayBtn" type="button"
+          class="py-3.5 px-4 rounded-2xl bg-plum-50 dark:bg-plum-900/40 text-plum-700 dark:text-plum-200 font-semibold text-sm">
+          Clear
+        </button>
+        <button id="saveLogBtn" type="button"
+          class="flex-1 py-3.5 px-4 rounded-2xl bg-plum-700 hover:bg-plum-800 text-white font-semibold text-sm shadow-sm active:scale-[0.98]">
+          Save Log
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- WELCOME SCREEN OVERLAY -->
+  <div id="welcomeModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-5 bg-plum-950/60 backdrop-blur-sm">
+    <div class="w-full max-w-sm bg-white dark:bg-[#241520] rounded-[2rem] p-6 shadow-2xl animate-fade-in text-center space-y-5 max-h-[90vh] overflow-y-auto">
+      <div class="w-16 h-16 rounded-3xl bg-gradient-to-br from-plum-500 to-plum-800 mx-auto flex items-center justify-center shadow-md">
+        <svg class="w-9 h-9 text-white" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 2.5c-1.8 2.4-2.8 4.9-2.8 7.3 0 1.4.4 2.6 1 3.7C8.6 12.6 7.3 12 5.9 12c-1.8 0-3.2.8-4.4 2.1 2.4 1.3 4.9 1.7 7.1 1.1-.8 1.5-1.2 3.1-1.2 4.8 0 .5 0 1 .1 1.5 2-.8 3.6-2.3 4.5-4.1.9 1.8 2.5 3.3 4.5 4.1.1-.5.1-1 .1-1.5 0-1.7-.4-3.3-1.2-4.8 2.2.6 4.7.2 7.1-1.1-1.2-1.3-2.6-2.1-4.4-2.1-1.4 0-2.7.6-4.3 1.5.6-1.1 1-2.3 1-3.7 0-2.4-1-4.9-2.8-7.3z"/>
+        </svg>
+      </div>
+
+      <div>
+        <h2 class="text-2xl font-bold text-plum-900 dark:text-plum-100">Welcome to Bloom</h2>
+        <p class="text-sm text-plum-600 dark:text-plum-300 mt-1">A calm, private space to track your cycle.</p>
+      </div>
+
+      <div class="text-left space-y-3 bg-plum-50 dark:bg-plum-900/30 rounded-2xl p-4 text-sm text-plum-800 dark:text-plum-200">
+        <div class="flex items-start gap-3">
+          <span class="w-6 h-6 rounded-full bg-plum-200 dark:bg-plum-700 text-plum-900 dark:text-white flex items-center justify-center text-xs font-bold shrink-0">1</span>
+          <p><strong>Tap any date</strong> on the calendar to log a period day, flow, mood, symptoms, sleep, or water.</p>
+        </div>
+        <div class="flex items-start gap-3">
+          <span class="w-6 h-6 rounded-full bg-plum-200 dark:bg-plum-700 text-plum-900 dark:text-white flex items-center justify-center text-xs font-bold shrink-0">2</span>
+          <p><strong>Gentle estimates</strong> for your next period appear automatically (defaults to 28 days until you log 2 cycles).</p>
+        </div>
+        <div class="flex items-start gap-3">
+          <span class="w-6 h-6 rounded-full bg-plum-200 dark:bg-plum-700 text-plum-900 dark:text-white flex items-center justify-center text-xs font-bold shrink-0">3</span>
+          <p><strong>100% private & offline.</strong> Your data lives only on this phone — no accounts, ads, or tracking.</p>
+        </div>
+      </div>
+
+      <button id="getStartedBtn"
+        class="w-full py-4 rounded-2xl bg-plum-700 hover:bg-plum-800 text-white font-semibold text-base shadow-md active:scale-[0.98]">
+        Get started
+      </button>
+      <p class="text-[11px] text-plum-500 dark:text-plum-300">You can open this guide anytime from the ? button at the top or in Settings.</p>
+    </div>
+  </div>
+
+  <!-- DELETE CONFIRMATION MODAL -->
+  <div id="confirmDeleteModal" class="fixed inset-0 z-50 hidden flex items-center justify-center p-5 bg-black/55 backdrop-blur-sm">
+    <div class="w-full max-w-xs bg-white dark:bg-[#241520] rounded-3xl p-6 shadow-2xl animate-fade-in text-center space-y-4">
+      <h3 class="text-lg font-bold text-plum-900 dark:text-plum-100">Delete all data?</h3>
+      <p class="text-sm text-plum-600 dark:text-plum-300">
+        This will permanently erase all your logged periods, notes, and history from this phone. This cannot be undone.
+      </p>
+      <div class="flex gap-3 pt-1">
+        <button id="cancelDeleteBtn"
+          class="flex-1 py-3 rounded-2xl bg-plum-50 dark:bg-plum-900/40 text-plum-800 dark:text-plum-100 font-semibold text-sm">
+          Cancel
+        </button>
+        <button id="confirmDeleteBtn"
+          class="flex-1 py-3 rounded-2xl bg-red-600 text-white font-semibold text-sm shadow-sm active:scale-95">
+          Yes, delete
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST MESSAGE -->
+  <div id="toast" class="fixed top-6 left-1/2 -translate-x-1/2 z-[60] hidden px-5 py-2.5 rounded-full bg-plum-900 text-white text-xs font-semibold shadow-lg">
+    Saved
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. STORAGE & CONSTANTS (Unchanged keys = existing data safe!)
+    // =========================================================
+    const STORAGE_KEY = 'bloom_period_tracker_data_v1';
+    const SETTINGS_KEY = 'bloom_period_tracker_settings_v1';
+
+    const FLOW_OPTIONS = ['Light', 'Medium', 'Heavy'];
+    const MOOD_OPTIONS = ['Happy', 'Calm', 'Sad', 'Irritable', 'Anxious', 'Tired'];
+    const SYMPTOM_OPTIONS = ['Cramps', 'Headache', 'Bloating', 'Back pain', 'Acne', 'Nausea'];
+    const ENERGY_OPTIONS = ['Low', 'Okay', 'High'];
+    const SLEEP_OPTIONS = ['Under 6 h', '6-8 h', 'Over 8 h'];
+    const WATER_OPTIONS = ['1-3 glasses', '4-6 glasses', '7+ glasses'];
+
+    const COMFORT_TIPS = [
+      {
+        title: 'Cramps',
+        tips: [
+          'Place a warm heating pad or hot water bottle on your lower belly for 15–20 minutes.',
+          'Try gentle stretching or resting in child’s pose to relax pelvic muscles.',
+          'Sip warm ginger, chamomile, or peppermint tea.'
+        ]
+      },
+      {
+        title: 'Headache',
+        tips: [
+          'Drink a full glass of water slowly — mild dehydration often makes headaches worse.',
+          'Rest in a quiet, dimly lit room with a cool damp cloth across your forehead.',
+          'Try taking a short break from bright screens and gently massaging your temples.'
+        ]
+      },
+      {
+        title: 'Bloating',
+        tips: [
+          'Wear soft, loose-fitting clothing with a comfortable waistband.',
+          'Go for a slow, easy 10-minute walk to help gently move trapped gas.',
+          'Sip warm water or peppermint tea and go easy on very salty snacks.'
+        ]
+      },
+      {
+        title: 'Back pain',
+        tips: [
+          'Put a warm compress or heating pad on your lower back while lying down.',
+          'Place a small pillow under your knees when resting on your back to take pressure off.',
+          'Try slow cat-cow stretches if moving feels comfortable.'
+        ]
+      },
+      {
+        title: 'Nausea',
+        tips: [
+          'Take small sips of ginger tea, warm water, or clear broth rather than large drinks.',
+          'Eat small, bland snacks like plain crackers, toast, or a banana.',
+          'Sit upright in a cool room with fresh air and take slow, steady breaths.'
+        ]
+      }
+    ];
+
+    let logs = {};
+    let settings = { theme: 'light', hasSeenWelcome: false };
+
+    const todayDate = new Date();
+    todayDate.setHours(0, 0, 0, 0);
+    const todayStr = formatDateKey(todayDate);
+
+    let viewYear = todayDate.getFullYear();
+    let viewMonth = todayDate.getMonth();
+    let activeDateKey = null;
+    let draftLog = null;
+
+    // =========================================================
+    // 2. DATE HELPERS
+    // =========================================================
+    function formatDateKey(date) {
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const d = String(date.getDate()).padStart(2, '0');
+      return `${y}-${m}-${d}`;
+    }
+
+    function parseDateKey(key) {
+      const [y, m, d] = key.split('-').map(Number);
+      return new Date(y, m - 1, d);
+    }
+
+    function diffDays(dateA, dateB) {
+      const msPerDay = 24 * 60 * 60 * 1000;
+      const utcA = Date.UTC(dateA.getFullYear(), dateA.getMonth(), dateA.getDate());
+      const utcB = Date.UTC(dateB.getFullYear(), dateB.getMonth(), dateB.getDate());
+      return Math.round((utcA - utcB) / msPerDay);
+    }
+
+    function addDays(date, days) {
+      const copy = new Date(date);
+      copy.setDate(copy.getDate() + days);
+      return copy;
+    }
+
+    function formatReadableDate(date) {
+      return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    }
+
+    // =========================================================
+    // 3. LOAD / SAVE DATA
+    // =========================================================
+    function loadData() {
+      try {
+        const savedLogs = localStorage.getItem(STORAGE_KEY);
+        if (savedLogs) logs = JSON.parse(savedLogs);
+        const savedSettings = localStorage.getItem(SETTINGS_KEY);
+        if (savedSettings) settings = { ...settings, ...JSON.parse(savedSettings) };
+      } catch (e) {
+        console.warn('Could not read localStorage:', e);
+      }
+      applyTheme(settings.theme);
+      updateShareUI();
+    }
+
+    function saveLogs() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(logs));
+      } catch (e) {
+        showToast('Could not save data locally');
+      }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      } catch (e) {
+        console.warn('Could not save settings:', e);
+      }
+    }
+
+    function applyTheme(theme) {
+      settings.theme = theme;
+      if (theme === 'dark') {
+        document.documentElement.classList.add('dark');
+      } else {
+        document.documentElement.classList.remove('dark');
+      }
+      const metaTheme = document.querySelector('meta[name="theme-color"]');
+      if (metaTheme) metaTheme.setAttribute('content', theme === 'dark' ? '#190F16' : '#6D2856');
+    }
+
+    function toggleTheme() {
+      applyTheme(settings.theme === 'dark' ? 'light' : 'dark');
+      saveSettings();
+    }
+
+    // =========================================================
+    // 4. PARTNER SHARING UI & SYNC
+    // =========================================================
+    function updateShareUI() {
+      const enabled = localStorage.getItem('bloom_share_enabled') === 'true';
+      const code = localStorage.getItem('bloom_share_code') || '';
+      const btn = document.getElementById('shareToggleBtn');
+      const thumb = document.getElementById('shareToggleThumb');
+      const box = document.getElementById('shareCodeBox');
+      const codeVal = document.getElementById('shareCodeValue');
+
+      if (!btn) return;
+      if (enabled && code) {
+        btn.classList.remove('bg-plum-200', 'dark:bg-plum-800');
+        btn.classList.add('bg-plum-600');
+        thumb.classList.add('translate-x-6');
+        box.classList.remove('hidden');
+        codeVal.textContent = code;
+      } else {
+        btn.classList.add('bg-plum-200', 'dark:bg-plum-800');
+        btn.classList.remove('bg-plum-600');
+        thumb.classList.remove('translate-x-6');
+        box.classList.add('hidden');
+      }
+    }
+
+    function pushSummaryIfEnabled(analysis) {
+      if (typeof window.syncCycleSummary !== 'function') return;
+      if (localStorage.getItem('bloom_share_enabled') !== 'true') return;
+
+      const { periods, avgCycleLength, nextStartDate } = analysis;
+      let cycleDay = '—';
+      let statusText = 'No periods logged yet';
+      let nextPeriodEstimate = '—';
+
+      if (periods.length > 0) {
+        const lastPeriod = periods[periods.length - 1];
+        cycleDay = diffDays(todayDate, lastPeriod.start) + 1;
+        const todayLog = logs[todayStr];
+        if (todayLog && todayLog.period) {
+          statusText = `Period Day ${cycleDay}`;
+        } else if (nextStartDate) {
+          const daysUntil = diffDays(nextStartDate, todayDate);
+          if (daysUntil > 0) statusText = `${daysUntil} ${daysUntil === 1 ? 'day' : 'days'} until next period`;
+          else if (daysUntil === 0) statusText = 'Expected today';
+          else statusText = `${Math.abs(daysUntil)} ${Math.abs(daysUntil) === 1 ? 'day' : 'days'} late`;
+          nextPeriodEstimate = formatReadableDate(nextStartDate);
+        } else {
+          statusText = `Avg ${avgCycleLength}-day cycle`;
+        }
+      }
+
+      window.syncCycleSummary({ cycleDay, statusText, nextPeriodEstimate });
+    }
+
+    // =========================================================
+    // 5. CYCLE DETECTION & PREDICTIONS
+    // =========================================================
+    function analyzeCycles() {
+      const periodKeys = Object.keys(logs)
+        .filter(k => logs[k] && logs[k].period)
+        .sort();
+
+      const periods = [];
+      for (const key of periodKeys) {
+        const d = parseDateKey(key);
+        if (periods.length === 0) {
+          periods.push({ start: d, end: d, days: [d] });
+        } else {
+          const last = periods[periods.length - 1];
+          const gap = diffDays(d, last.end);
+          if (gap <= 1) {
+            last.end = d;
+            last.days.push(d);
+          } else {
+            periods.push({ start: d, end: d, days: [d] });
+          }
+        }
+      }
+
+      periods.forEach((p, idx) => {
+        p.length = diffDays(p.end, p.start) + 1;
+        p.cycleLength = idx > 0 ? diffDays(p.start, periods[idx - 1].start) : null;
+      });
+
+      const cycleLengths = periods.map(p => p.cycleLength).filter(n => n !== null && n >= 15 && n <= 60);
+      const hasEnoughCycleData = cycleLengths.length >= 1;
+      const avgCycleLength = hasEnoughCycleData
+        ? Math.round(cycleLengths.slice(-6).reduce((a, b) => a + b, 0) / Math.min(cycleLengths.length, 6))
+        : 28;
+
+      const avgPeriodLength = periods.length > 0
+        ? Math.round(periods.slice(-6).reduce((a, b) => a + b.length, 0) / Math.min(periods.length, 6))
+        : 5;
+
+      const predictedKeys = new Set();
+      let nextStartDate = null;
+      if (periods.length > 0) {
+        const lastPeriod = periods[periods.length - 1];
+        nextStartDate = addDays(lastPeriod.start, avgCycleLength);
+        for (let i = 0; i < avgPeriodLength; i++) {
+          predictedKeys.add(formatDateKey(addDays(nextStartDate, i)));
+        }
+      }
+
+      return { periods, avgCycleLength, avgPeriodLength, hasEnoughCycleData, nextStartDate, predictedKeys };
+    }
+
+    // =========================================================
+    // 6. RENDERING: STATUS CARD & CALENDAR
+    // =========================================================
+    function renderStatusCard(analysis) {
+      const badge = document.getElementById('statusBadge');
+      const headline = document.getElementById('statusHeadline');
+      const subtext = document.getElementById('statusSubtext');
+      const estPill = document.getElementById('statusEstimatePill');
+
+      const todayLog = logs[todayStr];
+      const { periods, avgCycleLength, nextStartDate, hasEnoughCycleData } = analysis;
+
+      estPill.textContent = hasEnoughCycleData ? `Avg ${avgCycleLength}-day cycle` : '28-day estimate';
+
+      if (periods.length === 0) {
+        badge.textContent = 'Cycle Day —';
+        headline.textContent = 'Ready when you are';
+        subtext.textContent = 'Tap today’s date to log your first period day.';
+        return;
+      }
+
+      const lastPeriod = periods[periods.length - 1];
+      const cycleDay = diffDays(todayDate, lastPeriod.start) + 1;
+      badge.textContent = `Cycle Day ${cycleDay}`;
+
+      if (todayLog && todayLog.period) {
+        const currentPeriodDay = diffDays(todayDate, lastPeriod.start) + 1;
+        headline.textContent = `Period Day ${currentPeriodDay}`;
+        subtext.textContent = 'Take it gentle today — rest, water, and warmth.';
+      } else if (nextStartDate) {
+        const daysUntil = diffDays(nextStartDate, todayDate);
+        if (daysUntil > 0) {
+          headline.textContent = `${daysUntil} ${daysUntil === 1 ? 'day' : 'days'} until next period`;
+          subtext.textContent = `Estimated start: ${formatReadableDate(nextStartDate)}`;
+        } else if (daysUntil === 0) {
+          headline.textContent = 'Expected today';
+          subtext.textContent = `Estimated based on a ${avgCycleLength}-day cycle.`;
+        } else {
+          const lateDays = Math.abs(daysUntil);
+          headline.textContent = `${lateDays} ${lateDays === 1 ? 'day' : 'days'} late`;
+          subtext.textContent = `Estimates can shift naturally. Log whenever it starts.`;
+        }
+      }
+    }
+
+    function renderCalendar(analysis) {
+      const grid = document.getElementById('calendarGrid');
+      const label = document.getElementById('calendarMonthLabel');
+      grid.innerHTML = '';
+
+      const monthDate = new Date(viewYear, viewMonth, 1);
+      label.textContent = monthDate.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+      const firstDayOfWeek = monthDate.getDay();
+      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+
+      for (let i = 0; i < firstDayOfWeek; i++) {
+        grid.appendChild(document.createElement('div'));
+      }
+
+      for (let day = 1; day <= daysInMonth; day++) {
+        const d = new Date(viewYear, viewMonth, day);
+        const key = formatDateKey(d);
+        const entry = logs[key];
+        const isToday = key === todayStr;
+        const isPeriod = entry && entry.period;
+        const isPredicted = !isPeriod && analysis.predictedKeys.has(key);
+        const hasOtherLog = entry && (
+          entry.flow ||
+          (entry.mood && entry.mood.length) ||
+          (entry.symptoms && entry.symptoms.length) ||
+          entry.energy || entry.sleep || entry.water ||
+          (entry.notes && entry.notes.trim())
+        );
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'aspect-square rounded-2xl flex flex-col items-center justify-center relative text-sm font-medium active:scale-90 transition-transform ';
+
+        if (isPeriod) {
+          btn.className += 'bg-plum-600 text-white font-semibold shadow-sm ';
+        } else if (isPredicted) {
+          btn.className += 'predicted-day bg-pink-50 dark:bg-plum-900/30 text-plum-800 dark:text-pink-200 ';
+        } else if (isToday) {
+          btn.className += 'bg-plum-100 dark:bg-plum-800/60 text-plum-900 dark:text-white font-bold ';
+        } else {
+          btn.className += 'text-plum-900 dark:text-plum-100 hover:bg-plum-50 dark:hover:bg-plum-900/30 ';
+        }
+
+        if (isToday) {
+          btn.className += 'ring-2 ring-plum-500 dark:ring-pink-300 ';
+        }
+
+        btn.textContent = day;
+
+        if (hasOtherLog) {
+          const dot = document.createElement('span');
+          dot.className = `w-1.5 h-1.5 rounded-full absolute bottom-1.5 ${isPeriod ? 'bg-pink-200' : 'bg-pink-400'}`;
+          btn.appendChild(dot);
+        }
+
+        btn.addEventListener('click', () => openLogModal(key));
+        grid.appendChild(btn);
+      }
+    }
+
+    // =========================================================
+    // 7. RENDERING: HISTORY & TIPS
+    // =========================================================
+    function renderHistory(analysis) {
+      const avgCycleVal = document.getElementById('avgCycleValue');
+      const avgCycleNote = document.getElementById('avgCycleNote');
+      const avgPeriodVal = document.getElementById('avgPeriodValue');
+      const avgPeriodNote = document.getElementById('avgPeriodNote');
+      const list = document.getElementById('historyList');
+
+      avgCycleVal.textContent = `${analysis.avgCycleLength} days`;
+      avgCycleNote.textContent = analysis.hasEnoughCycleData ? 'From recent cycles' : 'Default estimate';
+      avgPeriodVal.textContent = `${analysis.avgPeriodLength} days`;
+      avgPeriodNote.textContent = analysis.periods.length > 0 ? 'From your logs' : 'Default estimate';
+
+      list.innerHTML = '';
+      if (analysis.periods.length === 0) {
+        list.innerHTML = `<p class="text-sm text-plum-500 dark:text-plum-300 text-center py-6">No periods recorded yet. Tap a date on the calendar to log one.</p>`;
+        return;
+      }
+
+      [...analysis.periods].reverse().forEach(p => {
+        const card = document.createElement('div');
+        card.className = 'rounded-2xl bg-plum-50 dark:bg-plum-900/30 p-3.5 flex items-center justify-between';
+        card.innerHTML = `
+          <div>
+            <p class="text-sm font-bold text-plum-900 dark:text-plum-100">
+              ${formatReadableDate(p.start)} – ${formatReadableDate(p.end)}
+            </p>
+            <p class="text-xs text-plum-600 dark:text-plum-300 mt-0.5">
+              Period length: <strong>${p.length} ${p.length === 1 ? 'day' : 'days'}</strong>
+            </p>
+          </div>
+          <div class="text-right">
+            <span class="inline-block px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white dark:bg-[#241520] text-plum-700 dark:text-pink-200 border border-plum-100 dark:border-plum-800/50">
+              ${p.cycleLength ? `${p.cycleLength}-day cycle` : 'First logged'}
+            </span>
+          </div>
+        `;
+        list.appendChild(card);
+      });
+    }
+
+    function renderTips() {
+      const container = document.getElementById('tipsContainer');
+      container.innerHTML = '';
+      COMFORT_TIPS.forEach(section => {
+        const el = document.createElement('div');
+        el.className = 'rounded-3xl bg-white dark:bg-[#241520] p-5 shadow-sm border border-plum-100 dark:border-plum-800/40';
+        const items = section.tips.map(t => `<li class="flex items-start gap-2"><span class="text-pink-400 mt-0.5">•</span><span>${t}</span></li>`).join('');
+        el.innerHTML = `
+          <h3 class="text-base font-bold text-plum-900 dark:text-plum-100 mb-2">${section.title}</h3>
+          <ul class="space-y-2 text-sm text-plum-700 dark:text-plum-200">${items}</ul>
+        `;
+        container.appendChild(el);
+      });
+    }
+
+    function renderAll() {
+      const analysis = analyzeCycles();
+      renderStatusCard(analysis);
+      renderCalendar(analysis);
+      renderHistory(analysis);
+      pushSummaryIfEnabled(analysis);
+    }
+
+    // =========================================================
+    // 8. DAILY LOG MODAL
+    // =========================================================
+    function openLogModal(dateKey) {
+      activeDateKey = dateKey;
+      const d = parseDateKey(dateKey);
+      const isFuture = dateKey > todayStr;
+
+      const existing = logs[dateKey] || {};
+      draftLog = {
+        period: Boolean(existing.period),
+        flow: existing.flow || '',
+        mood: Array.isArray(existing.mood) ? [...existing.mood] : [],
+        symptoms: Array.isArray(existing.symptoms) ? [...existing.symptoms] : [],
+        energy: existing.energy || '',
+        sleep: existing.sleep || '',
+        water: existing.water || '',
+        notes: existing.notes || ''
+      };
+
+      document.getElementById('logModalTitle').textContent = formatReadableDate(d);
+      document.getElementById('logModalSubtitle').textContent = dateKey === todayStr ? 'Today' : (isFuture ? 'Future date' : 'Past date');
+
+      const warning = document.getElementById('futurePeriodWarning');
+      const toggleBtn = document.getElementById('periodToggleBtn');
+      if (isFuture) {
+        warning.textContent = 'Future dates cannot be marked as period days.';
+        toggleBtn.classList.add('opacity-50');
+      } else {
+        warning.textContent = 'Mark if you had your period on this day';
+        toggleBtn.classList.remove('opacity-50');
+      }
+
+      document.getElementById('logNotes').value = draftLog.notes;
+      updatePeriodToggleUI();
+      renderChipGroup('flowOptions', FLOW_OPTIONS, () => draftLog.flow, val => { draftLog.flow = draftLog.flow === val ? '' : val; });
+      renderChipGroup('moodOptions', MOOD_OPTIONS, () => draftLog.mood, val => { toggleArrayItem(draftLog.mood, val); });
+      renderChipGroup('symptomOptions', SYMPTOM_OPTIONS, () => draftLog.symptoms, val => { toggleArrayItem(draftLog.symptoms, val); });
+      renderChipGroup('energyOptions', ENERGY_OPTIONS, () => draftLog.energy, val => { draftLog.energy = draftLog.energy === val ? '' : val; });
+      renderChipGroup('sleepOptions', SLEEP_OPTIONS, () => draftLog.sleep, val => { draftLog.sleep = draftLog.sleep === val ? '' : val; });
+      renderChipGroup('waterOptions', WATER_OPTIONS, () => draftLog.water, val => { draftLog.water = draftLog.water === val ? '' : val; });
+
+      document.getElementById('logModal').classList.remove('hidden');
+    }
+
+    function closeLogModal() {
+      document.getElementById('logModal').classList.add('hidden');
+      activeDateKey = null;
+      draftLog = null;
+    }
+
+    function updatePeriodToggleUI() {
+      const btn = document.getElementById('periodToggleBtn');
+      const thumb = document.getElementById('periodToggleThumb');
+      if (draftLog && draftLog.period) {
+        btn.classList.remove('bg-plum-200', 'dark:bg-plum-800');
+        btn.classList.add('bg-plum-600');
+        thumb.classList.add('translate-x-6');
+      } else {
+        btn.classList.add('bg-plum-200', 'dark:bg-plum-800');
+        btn.classList.remove('bg-plum-600');
+        thumb.classList.remove('translate-x-6');
+      }
+    }
+
+    function toggleArrayItem(arr, val) {
+      const idx = arr.indexOf(val);
+      if (idx >= 0) arr.splice(idx, 1);
+      else arr.push(val);
+    }
+
+    function renderChipGroup(containerId, options, getSelected, onSelect) {
+      const container = document.getElementById(containerId);
+      container.innerHTML = '';
+      options.forEach(opt => {
+        const selected = getSelected();
+        const isActive = Array.isArray(selected) ? selected.includes(opt) : selected === opt;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = opt;
+        btn.className = `py-2.5 px-3 rounded-2xl text-xs font-semibold border transition-all active:scale-95 ${
+          isActive
+            ? 'bg-plum-600 text-white border-plum-600 shadow-sm'
+            : 'bg-plum-50 dark:bg-plum-900/30 text-plum-800 dark:text-plum-200 border-plum-100 dark:border-plum-800/50'
+        }`;
+        btn.addEventListener('click', () => {
+          onSelect(opt);
+          renderChipGroup(containerId, options, getSelected, onSelect);
+        });
+        container.appendChild(btn);
+      });
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(toast._timer);
+      toast._timer = setTimeout(() => toast.classList.add('hidden'), 2200);
+    }
+
+    // =========================================================
+    // 9. TAB NAVIGATION & EVENT LISTENERS
+    // =========================================================
+    function switchTab(tabName) {
+      ['home', 'history', 'tips', 'settings'].forEach(t => {
+        document.getElementById(`tab-${t}`).classList.toggle('hidden', t !== tabName);
+      });
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        const isActive = btn.dataset.tab === tabName;
+        btn.classList.toggle('text-plum-700', isActive);
+        btn.classList.toggle('dark:text-pink-300', isActive);
+        btn.classList.toggle('font-semibold', isActive);
+        btn.classList.toggle('text-plum-400', !isActive);
+        btn.classList.toggle('dark:text-plum-300/60', !isActive);
+        btn.classList.toggle('font-medium', !isActive);
+      });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      loadData();
+      renderTips();
+      renderAll();
+
+      if (!settings.hasSeenWelcome) {
+        document.getElementById('welcomeModal').classList.remove('hidden');
+      }
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab));
+      });
+
+      document.getElementById('prevMonthBtn').addEventListener('click', () => {
+        viewMonth--;
+        if (viewMonth < 0) { viewMonth = 11; viewYear--; }
+        renderCalendar(analyzeCycles());
+      });
+      document.getElementById('nextMonthBtn').addEventListener('click', () => {
+        viewMonth++;
+        if (viewMonth > 11) { viewMonth = 0; viewYear++; }
+        renderCalendar(analyzeCycles());
+      });
+      document.getElementById('jumpTodayBtn').addEventListener('click', () => {
+        viewYear = todayDate.getFullYear();
+        viewMonth = todayDate.getMonth();
+        renderCalendar(analyzeCycles());
+      });
+
+      document.getElementById('quickLogTodayBtn').addEventListener('click', () => openLogModal(todayStr));
+      document.getElementById('headerThemeBtn').addEventListener('click', toggleTheme);
+      document.getElementById('settingsThemeToggle').addEventListener('click', toggleTheme);
+
+      // Partner Sharing toggle & copy button
+      document.getElementById('shareToggleBtn').addEventListener('click', () => {
+        const currentlyEnabled = localStorage.getItem('bloom_share_enabled') === 'true';
+        if (!currentlyEnabled) {
+          let code = localStorage.getItem('bloom_share_code');
+          if (!code) {
+            code = 'bloom-' + Math.random().toString(36).substring(2, 10);
+            localStorage.setItem('bloom_share_code', code);
+          }
+          localStorage.setItem('bloom_share_enabled', 'true');
+          updateShareUI();
+          pushSummaryIfEnabled(analyzeCycles());
+          showToast('Partner sharing turned ON');
+        } else {
+          if (typeof window.stopSync === 'function') window.stopSync();
+          localStorage.setItem('bloom_share_enabled', 'false');
+          updateShareUI();
+          showToast('Sharing stopped & remote summary cleared');
+        }
+      });
+
+      document.getElementById('copyShareCodeBtn').addEventListener('click', () => {
+        const code = localStorage.getItem('bloom_share_code');
+        if (!code) return;
+        navigator.clipboard?.writeText(code).then(() => {
+          showToast('Share code copied');
+        }).catch(() => {
+          showToast('Code: ' + code);
+        });
+      });
+
+      document.getElementById('headerHelpBtn').addEventListener('click', () => {
+        document.getElementById('welcomeModal').classList.remove('hidden');
+      });
+      document.getElementById('showWelcomeBtn').addEventListener('click', () => {
+        document.getElementById('welcomeModal').classList.remove('hidden');
+      });
+      document.getElementById('getStartedBtn').addEventListener('click', () => {
+        settings.hasSeenWelcome = true;
+        saveSettings();
+        document.getElementById('welcomeModal').classList.add('hidden');
+      });
+
+      document.getElementById('periodToggleBtn').addEventListener('click', () => {
+        if (!activeDateKey) return;
+        if (activeDateKey > todayStr) {
+          showToast('Future dates cannot be marked as period days');
+          return;
+        }
+        draftLog.period = !draftLog.period;
+        updatePeriodToggleUI();
+      });
+
+      document.getElementById('closeLogModalBtn').addEventListener('click', closeLogModal);
+      document.getElementById('logModal').addEventListener('click', (e) => {
+        if (e.target.id === 'logModal') closeLogModal();
+      });
+      document.getElementById('saveLogBtn').addEventListener('click', () => {
+        if (!activeDateKey) return;
+        draftLog.notes = document.getElementById('logNotes').value.trim();
+        const isEmpty = !draftLog.period && !draftLog.flow && draftLog.mood.length === 0 &&
+                        draftLog.symptoms.length === 0 && !draftLog.energy &&
+                        !draftLog.sleep && !draftLog.water && !draftLog.notes;
+        if (isEmpty) {
+          delete logs[activeDateKey];
+        } else {
+          logs[activeDateKey] = draftLog;
+        }
+        saveLogs();
+        renderAll();
+        closeLogModal();
+        showToast('Saved privately on this phone');
+      });
+      document.getElementById('clearDayBtn').addEventListener('click', () => {
+        if (!activeDateKey) return;
+        delete logs[activeDateKey];
+        saveLogs();
+        renderAll();
+        closeLogModal();
+        showToast('Day cleared');
+      });
+
+      document.getElementById('deleteAllBtn').addEventListener('click', () => {
+        document.getElementById('confirmDeleteModal').classList.remove('hidden');
+      });
+      document.getElementById('cancelDeleteBtn').addEventListener('click', () => {
+        document.getElementById('confirmDeleteModal').classList.add('hidden');
+      });
+      document.getElementById('confirmDeleteBtn').addEventListener('click', () => {
+        if (typeof window.stopSync === 'function') window.stopSync();
+        logs = {};
+        localStorage.removeItem(STORAGE_KEY);
+        localStorage.removeItem(SETTINGS_KEY);
+        localStorage.removeItem('bloom_share_enabled');
+        localStorage.removeItem('bloom_share_code');
+        settings = { theme: settings.theme, hasSeenWelcome: true };
+        saveSettings();
+        updateShareUI();
+        renderAll();
+        document.getElementById('confirmDeleteModal').classList.add('hidden');
+        showToast('All data deleted');
+      });
+    });
+  </script>
+</body>
+</html>
+
